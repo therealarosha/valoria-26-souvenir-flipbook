@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  base: process.env.GITHUB_ACTIONS ? '/valoria-26-souvenir-flipbook/' : '/',
+  base: '/',
   plugins: [react(), tailwindcss()],
   optimizeDeps: {
     include: ['pdfjs-dist', 'page-flip'],
