@@ -42,6 +42,24 @@ const CHAPTER_STOPS = [
   { label: 'Back Cover', page: 112 },
 ];
 
+// Deterministic gentle snowfall particles for the Christmas loading splash
+const LOADING_FLAKES = [
+  { left: '8%', size: 5, dur: '6.2s', delay: '-1.2s', gold: false },
+  { left: '16%', size: 3, dur: '5.1s', delay: '-3.4s', gold: true },
+  { left: '24%', size: 4, dur: '7.4s', delay: '-0.8s', gold: false },
+  { left: '33%', size: 6, dur: '6.8s', delay: '-4.2s', gold: false },
+  { left: '41%', size: 3, dur: '5.5s', delay: '-2.1s', gold: true },
+  { left: '52%', size: 5, dur: '7.1s', delay: '-5.0s', gold: false },
+  { left: '60%', size: 4, dur: '5.9s', delay: '-1.7s', gold: true },
+  { left: '68%', size: 6, dur: '6.6s', delay: '-3.9s', gold: false },
+  { left: '77%', size: 3, dur: '5.3s', delay: '-0.5s', gold: true },
+  { left: '85%', size: 5, dur: '7.6s', delay: '-2.8s', gold: false },
+  { left: '92%', size: 4, dur: '6.0s', delay: '-4.6s', gold: false },
+  { left: '12%', size: 4, dur: '8.0s', delay: '-5.6s', gold: true },
+  { left: '47%', size: 3, dur: '6.4s', delay: '-2.9s', gold: false },
+  { left: '73%', size: 4, dur: '7.2s', delay: '-1.1s', gold: false },
+];
+
 export default function FlipbookViewer() {
   const viewerRef = useRef(null);
   const bookContainerRef = useRef(null);
@@ -719,40 +737,143 @@ export default function FlipbookViewer() {
           </>
         )}
 
-        {/* Skeleton Hand-Off Overlay (Book-shaped velvet-purple & gold shimmer matching exact spread ratio!) */}
+        {/* Festive Christmas Loading Overlay (Velvet Purple, Liquid Gold & Gentle Snowfall) */}
         {status === 'loading' && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center px-6">
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center px-4 sm:px-6">
             <div
-              className="relative rounded-2xl overflow-hidden border border-amber-300/25 bg-[#170729]/90 shadow-[0_30px_70px_rgba(0,0,0,0.8)] skeleton-shimmer flex flex-col items-center justify-center gap-4 px-6"
+              className="xmas-loading-card relative rounded-3xl overflow-hidden border border-amber-300/35 shadow-[0_32px_80px_rgba(0,0,0,0.85),0_0_45px_rgba(212,175,55,0.16)] flex flex-col items-center justify-center gap-3.5 sm:gap-4 px-6 py-8"
               style={{
-                width: `${Math.min(stageW, 680)}px`,
-                height: `${Math.min(stageH, 460)}px`,
+                width: `${Math.max(300, Math.min(stageW, 640))}px`,
+                minHeight: `${Math.max(370, Math.min(stageH, 470))}px`,
               }}
             >
-              {/* Center spine divider hint in skeleton */}
-              {!isPortrait && (
-                <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-gradient-to-b from-transparent via-amber-300/25 to-transparent" />
-              )}
-              <div className="h-16 sm:h-20 px-4 py-2 rounded-2xl bg-white/95 border border-amber-300/60 flex items-center justify-center shadow-[0_8px_28px_rgba(212,175,55,0.3)] z-10">
-                <img
-                  src={LOGO_URL}
-                  alt="Allegro Academy of Music"
-                  className="h-full w-auto object-contain"
-                />
+              {/* Delicate inner holiday filigree frame */}
+              <div className="pointer-events-none absolute inset-2.5 rounded-2xl border border-amber-200/18" />
+
+              {/* Gentle falling snowflakes inside the card */}
+              <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+                {LOADING_FLAKES.map((f, idx) => (
+                  <span
+                    key={idx}
+                    className="xmas-snowflake absolute -top-3 rounded-full"
+                    style={{
+                      left: f.left,
+                      width: `${f.size}px`,
+                      height: `${f.size}px`,
+                      animationDuration: f.dur,
+                      animationDelay: f.delay,
+                      background: f.gold
+                        ? 'radial-gradient(circle, #fff3c4 0%, #d4af37 100%)'
+                        : 'radial-gradient(circle, #ffffff 0%, rgba(255,255,255,0.35) 100%)',
+                      boxShadow: f.gold
+                        ? '0 0 8px rgba(212,175,55,0.8)'
+                        : '0 0 6px rgba(255,255,255,0.65)',
+                    }}
+                  />
+                ))}
               </div>
+
+              {/* Hanging golden Christmas ornaments in upper corners */}
+              <svg
+                aria-hidden="true"
+                className="xmas-ornament pointer-events-none absolute top-0 left-7 sm:left-10 w-7 h-20 opacity-85"
+                viewBox="0 0 28 80"
+                fill="none"
+              >
+                <line x1="14" y1="0" x2="14" y2="52" stroke="url(#goldThreadL)" strokeWidth="1" />
+                <rect x="11" y="50" width="6" height="4" rx="1" fill="#f5d57a" />
+                <circle cx="14" cy="64" r="10.5" fill="url(#baubleGoldL)" stroke="#ffeccd" strokeWidth="0.8" />
+                <path d="M9 61 Q14 58 19 61" stroke="#fff8e7" strokeWidth="0.9" strokeOpacity="0.65" fill="none" />
+                <defs>
+                  <linearGradient id="goldThreadL" x1="14" y1="0" x2="14" y2="52" gradientUnits="userSpaceOnUse">
+                    <stop stopColor="#d4af37" stopOpacity="0.2" />
+                    <stop offset="1" stopColor="#ffeccd" stopOpacity="0.9" />
+                  </linearGradient>
+                  <radialGradient id="baubleGoldL" cx="35%" cy="30%" r="70%">
+                    <stop stopColor="#fff3c4" />
+                    <stop offset="0.5" stopColor="#d4af37" />
+                    <stop offset="1" stopColor="#7a4c14" />
+                  </radialGradient>
+                </defs>
+              </svg>
+
+              <svg
+                aria-hidden="true"
+                className="xmas-ornament pointer-events-none absolute top-0 right-7 sm:right-10 w-7 h-24 opacity-85"
+                style={{ animationDelay: '-1.8s' }}
+                viewBox="0 0 28 96"
+                fill="none"
+              >
+                <line x1="14" y1="0" x2="14" y2="66" stroke="url(#goldThreadR)" strokeWidth="1" />
+                <rect x="11" y="64" width="6" height="4" rx="1" fill="#f5d57a" />
+                <circle cx="14" cy="78" r="10.5" fill="url(#baubleBerryR)" stroke="#f5d57a" strokeWidth="0.85" />
+                <path d="M9 75 Q14 72 19 75" stroke="#ffeccd" strokeWidth="0.9" strokeOpacity="0.6" fill="none" />
+                <defs>
+                  <linearGradient id="goldThreadR" x1="14" y1="0" x2="14" y2="66" gradientUnits="userSpaceOnUse">
+                    <stop stopColor="#d4af37" stopOpacity="0.2" />
+                    <stop offset="1" stopColor="#ffeccd" stopOpacity="0.9" />
+                  </linearGradient>
+                  <radialGradient id="baubleBerryR" cx="35%" cy="30%" r="70%">
+                    <stop stopColor="#f472b6" />
+                    <stop offset="0.48" stopColor="#be185d" />
+                    <stop offset="1" stopColor="#4c0519" />
+                  </radialGradient>
+                </defs>
+              </svg>
+
+              {/* Twinkling Christmas North Star Crest */}
+              <div className="xmas-twinkle z-10 flex items-center gap-2 text-amber-200/90" aria-hidden="true">
+                <span className="h-px w-8 bg-gradient-to-r from-transparent to-amber-300/65" />
+                <svg className="w-5 h-5 drop-shadow-[0_0_10px_rgba(255,236,205,0.9)]" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 1.5l2.2 7.3L21.5 11l-7.3 2.2L12 20.5l-2.2-7.3L2.5 11l7.3-2.2L12 1.5z" />
+                </svg>
+                <span className="h-px w-8 bg-gradient-to-l from-transparent to-amber-300/65" />
+              </div>
+
+              {/* Official Allegro Academy Logo Badge with Holiday Halo */}
+              <div className="relative z-10">
+                <div className="pointer-events-none absolute -inset-2 rounded-3xl bg-amber-300/20 blur-xl" />
+                <div className="relative h-16 sm:h-20 px-4 py-2 rounded-2xl bg-white/96 border border-amber-300/70 flex items-center justify-center shadow-[0_10px_30px_rgba(212,175,55,0.34)]">
+                  <img
+                    src={LOGO_URL}
+                    alt="Allegro Academy of Music"
+                    className="h-full w-auto object-contain"
+                  />
+                </div>
+              </div>
+
+              {/* Festive Title & Subtitle */}
               <div className="text-center z-10">
-                <h2 className="font-display text-base sm:text-lg font-semibold tracking-[0.14em] text-[#ffeccd]">
+                <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.26em] text-amber-200/85 font-medium">
+                  Christmas Souvenir Edition
+                </p>
+                <h2 className="font-display text-lg sm:text-2xl font-semibold tracking-[0.16em] text-[#ffeccd] mt-0.5 drop-shadow-[0_2px_12px_rgba(212,175,55,0.35)]">
                   VALORIA ’26
                 </h2>
-                <p className="text-xs text-purple-200/75 mt-1">{loadLabel}</p>
+                <p className="text-xs text-purple-100/75 mt-1">{loadLabel}</p>
               </div>
-              <div className="w-56 max-w-full h-1.5 rounded-full bg-purple-950/90 border border-amber-300/20 overflow-hidden z-10">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#d4af37] via-[#ffeccd] to-[#d4af37] transition-all duration-200"
-                  style={{ width: `${Math.max(6, loadProgress)}%` }}
-                />
+
+              {/* Liquid-Gold Progress Bar with Starlight Tip */}
+              <div className="w-60 max-w-[85%] z-10">
+                <div className="h-2 rounded-full bg-[#0d0318]/90 border border-amber-300/30 p-[1.5px] overflow-hidden shadow-inner">
+                  <div
+                    className="relative h-full rounded-full bg-gradient-to-r from-[#b8860b] via-[#f5d57a] to-[#fff5dc] transition-all duration-200"
+                    style={{ width: `${Math.max(8, loadProgress)}%` }}
+                  >
+                    <span className="absolute right-0 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-white shadow-[0_0_10px_#fff,0_0_16px_#f5d57a]" />
+                  </div>
+                </div>
+                <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono text-amber-200/80">
+                  <span className="tracking-wider uppercase text-purple-200/65">Unwrapping Pages</span>
+                  <span>{loadProgress}%</span>
+                </div>
               </div>
-              <span className="text-[11px] font-mono text-amber-200/85 z-10">{loadProgress}%</span>
+
+              {/* Subtle MARCO credit inside splash */}
+              <div className="z-10 mt-1 text-[10px] tracking-[0.22em] uppercase text-purple-100/65">
+                Developed by{' '}
+                <span className="font-semibold tracking-[0.26em] text-[#f5d57a]">MARCO</span>
+              </div>
             </div>
           </div>
         )}
@@ -1042,17 +1163,19 @@ export default function FlipbookViewer() {
           </MagneticButton>
         </div>
 
-        {/* Minimal MARCO Studio Signature */}
+        {/* Subtle-but-Visible MARCO Studio Signature */}
         <a
           href="https://marco.is-cool.dev"
           target="_blank"
           rel="noopener noreferrer"
-          className={`mt-1.5 inline-flex items-center gap-1.5 text-[9px] sm:text-[10px] tracking-[0.22em] uppercase text-purple-200/45 hover:text-amber-200/90 transition-all duration-300 select-none ${
-            isStageFocused ? 'opacity-15 hover:opacity-80' : 'opacity-80 hover:opacity-100'
+          className={`mt-1.5 inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-[#150626]/72 border border-amber-300/22 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.45)] text-[10px] sm:text-[11px] tracking-[0.2em] uppercase text-purple-100/75 hover:border-amber-300/50 hover:text-amber-100 transition-all duration-300 select-none ${
+            isStageFocused ? 'opacity-35 hover:opacity-95' : 'opacity-90 hover:opacity-100'
           }`}
         >
           <span>Developed by</span>
-          <span className="font-semibold tracking-[0.28em] text-amber-200/80">MARCO</span>
+          <span className="font-semibold tracking-[0.26em] text-[#f5d57a] drop-shadow-[0_0_8px_rgba(245,213,122,0.45)]">
+            MARCO
+          </span>
         </a>
       </div>
     </div>
