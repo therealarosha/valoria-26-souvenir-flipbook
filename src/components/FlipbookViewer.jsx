@@ -20,7 +20,7 @@ import { playPageFlipSound } from '../utils/flipSound';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
-const PDF_URL = '/book.pdf';
+const PDF_URL = `${import.meta.env.BASE_URL}book.pdf`;
 const DOWNLOAD_FILENAME = 'souvenir-v2.pdf';
 const PORTRAIT_BREAKPOINT = 820;
 
