@@ -13,16 +13,33 @@ import {
   Volume2,
   VolumeX,
   Download,
+  Check,
   BookOpen,
-  Loader2,
+  Eye,
+  EyeOff,
+  Sparkles,
+  ChevronUp,
+  X,
 } from 'lucide-react';
 import { playPageFlipSound } from '../utils/flipSound';
+import CosmicRepulsionCanvas from './CosmicRepulsionCanvas';
+import { MagneticButton, BlurCrossfadeIcon } from './MagneticButton';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
 const PDF_URL = `${import.meta.env.BASE_URL}book.pdf`;
-const DOWNLOAD_FILENAME = 'souvenir-v2.pdf';
+const DOWNLOAD_FILENAME = 'Valoria-26-Digital-Souvenir.pdf';
 const PORTRAIT_BREAKPOINT = 820;
+
+// Curated Quick-Jump stops (Hick's Law: clean, scannable navigation across 112 pages)
+const CHAPTER_STOPS = [
+  { label: 'Cover', page: 1 },
+  { label: 'Overture', page: 2 },
+  { label: 'Legacy', page: 4 },
+  { label: 'Programme', page: 12 },
+  { label: 'Gallery', page: 40 },
+  { label: 'Back Cover', page: 112 },
+];
 
 export default function FlipbookViewer() {
   const viewerRef = useRef(null);
@@ -33,38 +50,52 @@ export default function FlipbookViewer() {
   const renderingPagesRef = useRef(new Set());
   const canvasMapRef = useRef(new Map());
   const soundEnabledRef = useRef(true);
+  const toolbarRef = useRef(null);
 
   const [status, setStatus] = useState('loading'); // 'loading' | 'ready' | 'error'
   const [errorMsg, setErrorMsg] = useState('');
   const [loadProgress, setLoadProgress] = useState(0);
-  const [loadLabel, setLoadLabel] = useState('Downloading souvenir PDF...');
+  const [loadLabel, setLoadLabel] = useState('Opening Valoria ’26 Souvenir...');
 
   const [numPages, setNumPages] = useState(0);
-  const [currentPage, setCurrentPage] = useState(0); // 0-indexed page in StPageFlip
-  const [pageRatio, setPageRatio] = useState(0.707); // width / height
+  const [currentPage, setCurrentPage] = useState(0);
+  const [pageRatio, setPageRatio] = useState(0.707);
   const [isPortrait, setIsPortrait] = useState(
     typeof window !== 'undefined' ? window.innerWidth < PORTRAIT_BREAKPOINT : false
   );
   const [zoom, setZoom] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [renderedCount, setRenderedCount] = useState(0);
+  const [focusMode, setFocusMode] = useState(false);
+
+  // Micro-interaction states
+  const [rubberDir, setRubberDir] = useState(null); // 'left' | 'right' | null
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [glidePill, setGlidePill] = useState({ left: 0, width: 0, visible: false });
+
+  // Button-to-Progress Download state
+  const [dlState, setDlState] = useState('idle'); // 'idle' | 'downloading' | 'done'
+  const [dlProgress, setDlProgress] = useState(0);
+
+  const lastPointerRef = useRef({ x: 0, y: 0, t: 0 });
+  const tiltDecayRef = useRef(null);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
 
-  // Compute responsive single-page dimensions preserving the exact PDF aspect ratio
+  const isStageFocused = focusMode || zoom > 1;
+
+  // Compute responsive single-page dimensions preserving exact PDF aspect ratio
   const computePageSize = useCallback((ratio, portrait) => {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const horizMargin = portrait ? 28 : 96;
+    const horizMargin = portrait ? 28 : 136;
     const vertMargin = portrait ? 148 : 156;
 
     const maxAvailW = Math.max(240, vw - horizMargin);
     const maxAvailH = Math.max(300, vh - vertMargin);
-
-    // In spread mode, 2 pages sit side-by-side
     const maxSingleW = portrait ? maxAvailW : maxAvailW / 2;
 
     let pageH = maxAvailH;
@@ -95,8 +126,7 @@ export default function FlipbookViewer() {
       const page = await pdf.getPage(pageNum);
       const baseViewport = page.getViewport({ scale: 1 });
       const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-      // Crisp Retina/4K scale: render at least 1.5x display width * dpr, capped safely at 2200px wide
-      const desiredPixelWidth = Math.min(2200, Math.max(1000, targetDisplayWidth * dpr * 1.45));
+      const desiredPixelWidth = Math.min(2000, Math.max(960, targetDisplayWidth * dpr * 1.4));
       const scale = desiredPixelWidth / baseViewport.width;
       const viewport = page.getViewport({ scale });
 
@@ -114,9 +144,7 @@ export default function FlipbookViewer() {
       }).promise;
 
       renderedPagesRef.current.add(pageNum);
-      setRenderedCount(renderedPagesRef.current.size);
 
-      // Hide shimmer placeholder behind canvas
       const placeholder = canvas.parentElement?.querySelector('.page-shimmer');
       if (placeholder) placeholder.style.display = 'none';
     } catch (err) {
@@ -126,7 +154,6 @@ export default function FlipbookViewer() {
     }
   }, []);
 
-  // Priority-render pages around current index, then lazily fill remaining pages
   const renderAroundPage = useCallback(
     async (centerZeroIdx, total, displayW) => {
       const center1 = centerZeroIdx + 1;
@@ -142,7 +169,7 @@ export default function FlipbookViewer() {
     [renderPage]
   );
 
-  // Initialize PDF.js document + StPageFlip instance
+  // Initialize PDF.js (with Range Streaming for fast first-paint!) + StPageFlip
   useEffect(() => {
     let cancelled = false;
     let backgroundTimer = null;
@@ -150,12 +177,15 @@ export default function FlipbookViewer() {
     async function initBook() {
       try {
         setStatus('loading');
-        setLoadProgress(2);
-        setLoadLabel('Loading souvenir PDF...');
+        setLoadProgress(6);
+        setLoadLabel('Streaming Valoria ’26 Souvenir...');
 
         const loadingTask = pdfjsLib.getDocument({
           url: PDF_URL,
           cMapPacked: true,
+          disableStream: false,
+          disableAutoFetch: true,
+          rangeChunkSize: 65536 * 4,
         });
 
         loadingTask.onProgress = ({ loaded, total }) => {
@@ -165,7 +195,7 @@ export default function FlipbookViewer() {
             setLoadProgress(pct);
             const mbLoaded = (loaded / (1024 * 1024)).toFixed(1);
             const mbTotal = (total / (1024 * 1024)).toFixed(1);
-            setLoadLabel(`Downloading souvenir (${mbLoaded} / ${mbTotal} MB)...`);
+            setLoadLabel(`Loading souvenir (${mbLoaded} / ${mbTotal} MB)...`);
           }
         };
 
@@ -175,10 +205,9 @@ export default function FlipbookViewer() {
         pdfDocRef.current = pdf;
         const total = pdf.numPages;
         setNumPages(total);
-        setLoadProgress(76);
-        setLoadLabel('Preparing pages & cover...');
+        setLoadProgress(78);
+        setLoadLabel('Illuminating cover & first spread...');
 
-        // Inspect page 1 for exact aspect ratio
         const firstPage = await pdf.getPage(1);
         const vp1 = firstPage.getViewport({ scale: 1 });
         const ratio = vp1.width / vp1.height;
@@ -192,7 +221,6 @@ export default function FlipbookViewer() {
         const container = bookContainerRef.current;
         if (!container) return;
 
-        // Clean any prior instance
         if (pageFlipRef.current) {
           try {
             pageFlipRef.current.destroy();
@@ -204,13 +232,10 @@ export default function FlipbookViewer() {
         renderedPagesRef.current.clear();
         renderingPagesRef.current.clear();
 
-        // Build real DOM page elements for StPageFlip
         const pageEls = [];
         for (let i = 1; i <= total; i++) {
           const isCover = i === 1 || i === total;
           const pageEl = document.createElement('div');
-          // Inner facing pages: even pages sit on the LEFT side of a spread (gutter on right edge),
-          // odd inner pages sit on the RIGHT side of a spread (gutter on left edge).
           let gutterClass = '';
           if (!isCover) {
             gutterClass = i % 2 === 0 ? 'spine-gutter-left' : 'spine-gutter-right';
@@ -221,28 +246,25 @@ export default function FlipbookViewer() {
 
           const shimmer = document.createElement('div');
           shimmer.className =
-            'page-shimmer absolute inset-0 flex flex-col items-center justify-center bg-zinc-900 text-zinc-500 text-xs gap-2';
-          shimmer.innerHTML = `<div class="w-5 h-5 rounded-full border-2 border-zinc-700 border-t-amber-400 animate-spin"></div><span>Page ${i}</span>`;
+            'page-shimmer skeleton-shimmer absolute inset-0 overflow-hidden flex flex-col items-center justify-center bg-[#180a2a] text-amber-200/60 text-xs gap-2';
+          shimmer.innerHTML = `<span class="font-display tracking-widest uppercase text-[10px]">Page ${i}</span>`;
           pageEl.appendChild(shimmer);
 
           const canvas = document.createElement('canvas');
           pageEl.appendChild(canvas);
           canvasMapRef.current.set(i, canvas);
-
           pageEls.push(pageEl);
         }
 
-        // Render cover & initial spreads before displaying the book
-        const initialCount = Math.min(total, 4);
+        // Render cover + first spread (3 pages) for fast Doherty-threshold hand-off!
+        const initialCount = Math.min(total, 3);
         for (let p = 1; p <= initialCount; p++) {
           if (cancelled) return;
-          setLoadLabel(`Rendering page ${p} of ${initialCount}...`);
           await renderPage(p, width);
-          setLoadProgress(76 + Math.round((p / initialCount) * 24));
+          setLoadProgress(78 + Math.round((p / initialCount) * 22));
         }
         if (cancelled) return;
 
-        // Initialize StPageFlip with authentic paper-curl physics
         const flip = new PageFlip(container, {
           width,
           height,
@@ -284,22 +306,22 @@ export default function FlipbookViewer() {
         setCurrentPage(0);
         setStatus('ready');
 
-        // Background-render remaining pages gently without blocking UI
+        // Background-cache nearby pages gently
         let nextBgPage = initialCount + 1;
         const scheduleBgRender = () => {
-          if (cancelled || nextBgPage > total) return;
+          if (cancelled || nextBgPage > Math.min(total, 16)) return;
           const p = nextBgPage++;
           renderPage(p, width).finally(() => {
-            if (!cancelled && nextBgPage <= total) {
-              backgroundTimer = window.setTimeout(scheduleBgRender, 45);
+            if (!cancelled && nextBgPage <= Math.min(total, 16)) {
+              backgroundTimer = window.setTimeout(scheduleBgRender, 65);
             }
           });
         };
-        backgroundTimer = window.setTimeout(scheduleBgRender, 120);
+        backgroundTimer = window.setTimeout(scheduleBgRender, 150);
       } catch (err) {
         if (!cancelled) {
           console.error('Flipbook init error:', err);
-          setErrorMsg(err?.message || 'Unable to load /book.pdf');
+          setErrorMsg(err?.message || 'Unable to load souvenir PDF');
           setStatus('error');
         }
       }
@@ -319,14 +341,13 @@ export default function FlipbookViewer() {
     };
   }, [computePageSize, renderPage, renderAroundPage]);
 
-  // Update portrait flag & trigger StPageFlip resize cleanly on viewport resize
+  // Responsive resize
   useEffect(() => {
     let resizeTimer = null;
     const onResize = () => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        const portrait = window.innerWidth < PORTRAIT_BREAKPOINT;
-        setIsPortrait(portrait);
+        setIsPortrait(window.innerWidth < PORTRAIT_BREAKPOINT);
         if (pageFlipRef.current) {
           try {
             pageFlipRef.current.update();
@@ -341,28 +362,50 @@ export default function FlipbookViewer() {
     };
   }, []);
 
-  // Navigation actions
-  const goPrev = useCallback(() => {
-    if (!pageFlipRef.current) return;
-    pageFlipRef.current.flipPrev('bottom');
+  // Elastic rubber-band trigger when user pushes past Front or Back Cover
+  const triggerRubberBand = useCallback((dir) => {
+    setRubberDir(null);
+    requestAnimationFrame(() => {
+      setRubberDir(dir);
+      setTimeout(() => setRubberDir(null), 440);
+    });
   }, []);
+
+  const goPrev = useCallback(() => {
+    if (!pageFlipRef.current || status !== 'ready') return;
+    if (currentPage <= 0) {
+      triggerRubberBand('left');
+      return;
+    }
+    pageFlipRef.current.flipPrev('bottom');
+  }, [currentPage, status, triggerRubberBand]);
 
   const goNext = useCallback(() => {
-    if (!pageFlipRef.current) return;
+    if (!pageFlipRef.current || status !== 'ready') return;
+    if (currentPage >= numPages - 1) {
+      triggerRubberBand('right');
+      return;
+    }
     pageFlipRef.current.flipNext('bottom');
-  }, []);
+  }, [currentPage, numPages, status, triggerRubberBand]);
 
-  const zoomIn = useCallback(() => {
-    setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))));
-  }, []);
+  const jumpToPage = useCallback(
+    (oneBasedPage) => {
+      if (!pageFlipRef.current || status !== 'ready') return;
+      const clamped = Math.max(1, Math.min(numPages, oneBasedPage));
+      const zeroIdx = clamped - 1;
+      const { width } = computePageSize(pageRatio, isPortrait);
+      renderAroundPage(zeroIdx, numPages, width);
+      pageFlipRef.current.turnToPage(zeroIdx);
+      setCurrentPage(zeroIdx);
+      if (soundEnabledRef.current) playPageFlipSound();
+    },
+    [status, numPages, pageRatio, isPortrait, computePageSize, renderAroundPage]
+  );
 
-  const zoomOut = useCallback(() => {
-    setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))));
-  }, []);
-
-  const resetZoom = useCallback(() => {
-    setZoom(1);
-  }, []);
+  const zoomIn = useCallback(() => setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2)))), []);
+  const zoomOut = useCallback(() => setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2)))), []);
+  const resetZoom = useCallback(() => setZoom(1), []);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -380,7 +423,104 @@ export default function FlipbookViewer() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Keyboard navigation (Left/Right arrows, Zoom, Fullscreen)
+  // Velocity Tilt on book stage (subtle ±2.2 deg damped tilt based on pointer velocity)
+  const handleStagePointerMove = useCallback(
+    (e) => {
+      if (zoom > 1 || isPortrait || status !== 'ready') return;
+      const now = performance.now();
+      const prev = lastPointerRef.current;
+      const dt = Math.max(8, now - prev.t);
+      if (prev.t > 0 && dt < 120) {
+        const vx = (e.clientX - prev.x) / dt;
+        const vy = (e.clientY - prev.y) / dt;
+        const ry = Math.max(-2.2, Math.min(2.2, vx * 1.4));
+        const rx = Math.max(-1.2, Math.min(1.2, -vy * 0.9));
+        setTilt({ rx, ry });
+        if (tiltDecayRef.current) clearTimeout(tiltDecayRef.current);
+        tiltDecayRef.current = setTimeout(() => setTilt({ rx: 0, ry: 0 }), 140);
+      }
+      lastPointerRef.current = { x: e.clientX, y: e.clientY, t: now };
+    },
+    [zoom, isPortrait, status]
+  );
+
+  // Tap Pill Glide: smoothly slides highlight pill behind hovered toolbar control
+  const moveGlidePill = useCallback((e) => {
+    const bar = toolbarRef.current;
+    const el = e.currentTarget;
+    if (!bar || !el) return;
+    const barRect = bar.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    setGlidePill({
+      left: elRect.left - barRect.left,
+      width: elRect.width,
+      visible: true,
+    });
+  }, []);
+
+  const hideGlidePill = useCallback(() => {
+    setGlidePill((p) => ({ ...p, visible: false }));
+  }, []);
+
+  // Button-to-Progress Download PDF with real streaming progress
+  const handleDownloadPdf = useCallback(async () => {
+    if (dlState === 'downloading') return;
+    setDlState('downloading');
+    setDlProgress(4);
+
+    try {
+      const resp = await fetch(PDF_URL);
+      if (!resp.ok || !resp.body) {
+        throw new Error('Fallback direct download');
+      }
+      const total = Number(resp.headers.get('content-length') || 0);
+      const reader = resp.body.getReader();
+      const chunks = [];
+      let received = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.length;
+        if (total > 0) {
+          setDlProgress(Math.min(99, Math.round((received / total) * 100)));
+        }
+      }
+
+      const blob = new Blob(chunks, { type: 'application/pdf' });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = DOWNLOAD_FILENAME;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+
+      setDlProgress(100);
+      setDlState('done');
+      setTimeout(() => {
+        setDlState('idle');
+        setDlProgress(0);
+      }, 2400);
+    } catch {
+      // Fallback native anchor download
+      const a = document.createElement('a');
+      a.href = PDF_URL;
+      a.download = DOWNLOAD_FILENAME;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setDlState('done');
+      setTimeout(() => {
+        setDlState('idle');
+        setDlProgress(0);
+      }, 2000);
+    }
+  }, [dlState]);
+
+  // Keyboard navigation
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
@@ -402,13 +542,14 @@ export default function FlipbookViewer() {
       } else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
         toggleFullscreen();
+      } else if (e.key === 'Escape' && jumpOpen) {
+        setJumpOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [goNext, goPrev, zoomIn, zoomOut, resetZoom, toggleFullscreen]);
+  }, [goNext, goPrev, zoomIn, zoomOut, resetZoom, toggleFullscreen, jumpOpen]);
 
-  // Human-friendly page indicator (e.g. "Cover / 24", "Page 2–3 / 24", "Back Cover / 24")
   const getPageLabel = () => {
     if (!numPages) return 'Loading...';
     const p1 = currentPage + 1;
@@ -427,54 +568,100 @@ export default function FlipbookViewer() {
   return (
     <div
       ref={viewerRef}
-      className="relative w-screen h-screen flex flex-col items-center justify-between overflow-hidden bg-[radial-gradient(ellipse_at_top,_#1c1926_0%,_#0d0d11_55%,_#070709_100%)] text-zinc-100 select-none"
+      onPointerMove={handleStagePointerMove}
+      className="valoria-backdrop relative w-screen h-screen flex flex-col items-center justify-between overflow-hidden text-[#f5eefc] select-none"
     >
-      {/* Subtle Top Header */}
-      <header className="w-full px-5 py-3 flex items-center justify-between z-20 pointer-events-none">
-        <div className="flex items-center gap-2.5 pointer-events-auto">
-          <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-300">
+      {/* Magnetic Cursor-Repulsive Cosmic Stardust Background */}
+      <CosmicRepulsionCanvas dimmed={isStageFocused} />
+
+      {/* Top Royal-Purple & Liquid-Gold Header (Recedes smoothly in Stage-to-Focus mode) */}
+      <header
+        className={`w-full px-5 py-3 flex items-center justify-between z-20 transition-all duration-400 ${
+          isStageFocused ? 'opacity-15 blur-[1px] pointer-events-none' : 'opacity-100'
+        }`}
+      >
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-300/25 via-purple-600/20 to-amber-500/15 border border-amber-300/35 flex items-center justify-center text-[#ffeccd] shadow-[0_0_20px_rgba(212,175,55,0.2)]">
             <BookOpen className="w-4 h-4" />
           </div>
           <div>
-            <h1 className="text-sm font-semibold tracking-wide text-zinc-100 leading-tight">
-              Digital Souvenir
+            <h1 className="font-display text-sm sm:text-base font-semibold tracking-[0.14em] text-[#ffeccd] leading-tight">
+              VALORIA ’26
             </h1>
-            <p className="text-[11px] text-zinc-400 leading-tight">
-              Drag corners or use arrow keys to turn pages
+            <p className="text-[11px] text-purple-200/70 leading-tight">
+              Allegro Academy of Music • Digital Souvenir
             </p>
           </div>
         </div>
 
-        {status === 'ready' && numPages > 0 && renderedCount < numPages && (
-          <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-900/75 border border-zinc-800 text-[11px] text-zinc-400 backdrop-blur-md">
-            <Loader2 className="w-3 h-3 animate-spin text-amber-400" />
-            <span>
-              Caching pages ({renderedCount}/{numPages})
-            </span>
-          </div>
-        )}
+        <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-[#1a092e]/70 border border-amber-300/20 text-[11px] text-amber-100/80 backdrop-blur-md">
+          <Sparkles className="w-3 h-3 text-amber-300" />
+          <span>Drag corners or use ← → keys</span>
+        </div>
       </header>
 
       {/* Main Centered Book Stage */}
-      <main className="relative flex-1 w-full flex items-center justify-center overflow-auto px-4 pb-20">
-        {/* Loading Overlay */}
+      <main className="relative flex-1 w-full flex items-center justify-center overflow-auto px-4 pb-20 z-10">
+        {/* Fitts's Law: Generous Left/Right Edge Turn Targets on Desktop */}
+        {status === 'ready' && !isPortrait && (
+          <>
+            <div className="hidden md:block fixed left-4 top-1/2 -translate-y-1/2 z-20">
+              <MagneticButton
+                onClick={goPrev}
+                title="Previous Spread (Left Arrow)"
+                strength={0.2}
+                className={`flex w-12 h-28 rounded-2xl items-center justify-center border border-amber-200/15 bg-[#19092c]/60 hover:bg-[#281045]/85 hover:border-amber-300/45 text-amber-100/80 hover:text-[#ffeccd] backdrop-blur-md transition-opacity duration-300 cursor-pointer ${
+                  isStageFocused ? 'opacity-20 hover:opacity-90' : 'opacity-80 hover:opacity-100'
+                }`}
+              >
+                <ChevronLeft className="w-6 h-6" />
+              </MagneticButton>
+            </div>
+            <div className="hidden md:block fixed right-4 top-1/2 -translate-y-1/2 z-20">
+              <MagneticButton
+                onClick={goNext}
+                title="Next Spread (Right Arrow)"
+                strength={0.2}
+                className={`flex w-12 h-28 rounded-2xl items-center justify-center border border-amber-200/15 bg-[#19092c]/60 hover:bg-[#281045]/85 hover:border-amber-300/45 text-amber-100/80 hover:text-[#ffeccd] backdrop-blur-md transition-opacity duration-300 cursor-pointer ${
+                  isStageFocused ? 'opacity-20 hover:opacity-90' : 'opacity-80 hover:opacity-100'
+                }`}
+              >
+                <ChevronRight className="w-6 h-6" />
+              </MagneticButton>
+            </div>
+          </>
+        )}
+
+        {/* Skeleton Hand-Off Overlay (Book-shaped velvet-purple & gold shimmer matching exact spread ratio!) */}
         {status === 'loading' && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-zinc-950/90 backdrop-blur-md px-6">
-            <div className="w-full max-w-sm rounded-2xl bg-zinc-900/90 border border-zinc-800 p-6 shadow-2xl flex flex-col items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-300">
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center px-6">
+            <div
+              className="relative rounded-2xl overflow-hidden border border-amber-300/25 bg-[#170729]/90 shadow-[0_30px_70px_rgba(0,0,0,0.8)] skeleton-shimmer flex flex-col items-center justify-center gap-4 px-6"
+              style={{
+                width: `${Math.min(stageW, 680)}px`,
+                height: `${Math.min(stageH, 460)}px`,
+              }}
+            >
+              {/* Center spine divider hint in skeleton */}
+              {!isPortrait && (
+                <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-gradient-to-b from-transparent via-amber-300/25 to-transparent" />
+              )}
+              <div className="w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center text-[#ffeccd]">
                 <BookOpen className="w-6 h-6 animate-pulse" />
               </div>
-              <div className="text-center">
-                <h2 className="text-base font-semibold text-zinc-100">Opening Souvenir</h2>
-                <p className="text-xs text-zinc-400 mt-1">{loadLabel}</p>
+              <div className="text-center z-10">
+                <h2 className="font-display text-base sm:text-lg font-semibold tracking-[0.14em] text-[#ffeccd]">
+                  VALORIA ’26
+                </h2>
+                <p className="text-xs text-purple-200/75 mt-1">{loadLabel}</p>
               </div>
-              <div className="w-full h-2 rounded-full bg-zinc-800 overflow-hidden">
+              <div className="w-56 max-w-full h-1.5 rounded-full bg-purple-950/90 border border-amber-300/20 overflow-hidden z-10">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-amber-300 transition-all duration-200"
-                  style={{ width: `${Math.max(4, loadProgress)}%` }}
+                  className="h-full rounded-full bg-gradient-to-r from-[#d4af37] via-[#ffeccd] to-[#d4af37] transition-all duration-200"
+                  style={{ width: `${Math.max(6, loadProgress)}%` }}
                 />
               </div>
-              <span className="text-xs font-mono text-amber-300/90">{loadProgress}%</span>
+              <span className="text-[11px] font-mono text-amber-200/85 z-10">{loadProgress}%</span>
             </div>
           </div>
         )}
@@ -482,139 +669,286 @@ export default function FlipbookViewer() {
         {/* Error Overlay */}
         {status === 'error' && (
           <div className="absolute inset-0 z-30 flex items-center justify-center px-6">
-            <div className="max-w-md rounded-2xl bg-zinc-900 border border-red-500/30 p-6 text-center shadow-2xl">
-              <h2 className="text-base font-semibold text-red-300">Could not load PDF</h2>
-              <p className="text-xs text-zinc-400 mt-2">{errorMsg}</p>
+            <div className="max-w-md rounded-2xl bg-[#1a082d] border border-red-400/35 p-6 text-center shadow-2xl">
+              <h2 className="font-display text-base font-semibold text-red-200">
+                Could not load Souvenir PDF
+              </h2>
+              <p className="text-xs text-purple-200/75 mt-2">{errorMsg}</p>
             </div>
           </div>
         )}
 
-        {/* Flipbook Wrapper with Zoom & Realistic Drop Shadow */}
+        {/* Rubber-Band + Velocity-Tilt + Mask-Reveal Flipbook Stage */}
         <div
-          className="book-stage-shadow transition-transform duration-200 ease-out flex items-center justify-center"
-          style={{
-            transform: `scale(${zoom})`,
-            transformOrigin: 'center center',
-            width: `${stageW}px`,
-            height: `${stageH}px`,
-            visibility: status === 'ready' ? 'visible' : 'hidden',
-          }}
+          className={
+            rubberDir === 'left'
+              ? 'animate-rubber-left'
+              : rubberDir === 'right'
+                ? 'animate-rubber-right'
+                : ''
+          }
+          style={{ perspective: '1600px' }}
         >
           <div
-            ref={bookContainerRef}
-            className="w-full h-full"
-            aria-label="Interactive PDF Flipbook"
-          />
+            className={`book-stage-shadow transition-transform duration-200 ease-out flex items-center justify-center ${
+              status === 'ready' ? 'animate-mask-reveal' : ''
+            }`}
+            style={{
+              transform: `scale(${zoom}) rotateX(${tilt.rx.toFixed(2)}deg) rotateY(${tilt.ry.toFixed(2)}deg)`,
+              transformOrigin: 'center center',
+              width: `${stageW}px`,
+              height: `${stageH}px`,
+              visibility: status === 'ready' ? 'visible' : 'hidden',
+            }}
+          >
+            <div
+              ref={bookContainerRef}
+              className="w-full h-full"
+              aria-label="Interactive Valoria 26 PDF Flipbook"
+            />
+          </div>
         </div>
       </main>
 
-      {/* Floating Bottom Toolbar */}
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[96vw]">
-        <div className="flex items-center gap-0.5 sm:gap-1.5 px-1.5 sm:px-3.5 py-1.5 sm:py-2 rounded-2xl bg-zinc-900/85 border border-zinc-700/60 shadow-[0_12px_40px_rgba(0,0,0,0.7)] backdrop-blur-xl">
-          {/* Prev / Page Indicator / Next */}
-          <button
-            type="button"
+      {/* Floating Bottom Toolbar with Tap Pill Glide + Expandable Origin-Aware Quick Jump Menu */}
+      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[96vw] flex flex-col items-center">
+        {/* Origin-Aware Menu (Expands directly from the Page Indicator pill!) */}
+        {jumpOpen && status === 'ready' && (
+          <div className="animate-origin-menu mb-2.5 w-[min(420px,92vw)] rounded-2xl bg-[#19082c]/92 border border-amber-300/30 p-4 shadow-[0_20px_50px_rgba(0,0,0,0.8)] backdrop-blur-2xl">
+            <div className="flex items-center justify-between mb-3">
+              <span className="font-display text-xs tracking-[0.14em] uppercase text-[#ffeccd]">
+                Quick Jump • {numPages} Pages
+              </span>
+              <button
+                type="button"
+                onClick={() => setJumpOpen(false)}
+                className="p-1 rounded-lg text-purple-200/70 hover:text-[#ffeccd] hover:bg-purple-800/40 transition cursor-pointer"
+                title="Close Quick Jump"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Hick's Law: Curated Chapter Pills */}
+            <div className="flex flex-wrap gap-1.5 mb-3.5">
+              {CHAPTER_STOPS.map((ch) => {
+                const target = Math.min(numPages, ch.page);
+                const isActive =
+                  currentPage + 1 === target || (!isPortrait && currentPage + 2 === target);
+                return (
+                  <button
+                    key={ch.label}
+                    type="button"
+                    onClick={() => {
+                      jumpToPage(target);
+                      setJumpOpen(false);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer ${
+                      isActive
+                        ? 'bg-gradient-to-r from-[#d4af37] to-[#ffeccd] text-[#140424] font-semibold shadow-sm'
+                        : 'bg-purple-950/70 border border-amber-200/15 text-purple-100/85 hover:border-amber-300/45 hover:text-[#ffeccd]'
+                    }`}
+                  >
+                    {ch.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Smooth Page Scrubber */}
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] font-mono text-purple-200/70">1</span>
+              <input
+                type="range"
+                min={1}
+                max={Math.max(1, numPages)}
+                value={currentPage + 1}
+                onChange={(e) => jumpToPage(Number(e.target.value))}
+                className="gold-slider flex-1"
+                aria-label="Jump to page"
+              />
+              <span className="text-[11px] font-mono text-purple-200/70">{numPages}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Main Floating Pill Toolbar */}
+        <div
+          ref={toolbarRef}
+          onMouseLeave={hideGlidePill}
+          className="relative flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2.5 py-1.5 rounded-2xl bg-[#18072b]/88 border border-amber-300/25 shadow-[0_14px_44px_rgba(0,0,0,0.78),0_0_24px_rgba(123,44,191,0.22)] backdrop-blur-xl"
+        >
+          {/* Tap Pill Glide Highlight */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1.5 bottom-1.5 rounded-xl bg-amber-300/14 border border-amber-300/25 transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            style={{
+              left: `${glidePill.left}px`,
+              width: `${glidePill.width}px`,
+              opacity: glidePill.visible ? 1 : 0,
+            }}
+          />
+
+          {/* Prev */}
+          <MagneticButton
             onClick={goPrev}
-            disabled={status !== 'ready' || currentPage <= 0}
+            onMouseEnter={moveGlidePill}
+            disabled={status !== 'ready'}
             title="Previous Page (Left Arrow)"
-            className="p-1.5 sm:p-2 rounded-xl text-zinc-200 hover:bg-zinc-800 hover:text-white disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+            className="relative z-10 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-xl text-purple-100 hover:text-[#ffeccd] disabled:opacity-35 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
-          </button>
+          </MagneticButton>
 
-          <span
-            data-testid="page-indicator"
-            className="px-1.5 sm:px-3 text-[11px] sm:text-sm font-medium text-zinc-200 tabular-nums whitespace-nowrap"
+          {/* Expandable Page Indicator Pill (Expand the Same Element -> Quick Jump Menu!) */}
+          <MagneticButton
+            onClick={() => setJumpOpen((o) => !o)}
+            onMouseEnter={moveGlidePill}
+            disabled={status !== 'ready'}
+            title="Click to Quick Jump Pages"
+            className={`relative z-10 min-h-[36px] sm:min-h-[40px] px-2 sm:px-3 rounded-xl inline-flex items-center gap-1 text-[11px] sm:text-sm font-medium tabular-nums whitespace-nowrap transition cursor-pointer ${
+              jumpOpen ? 'bg-amber-300/20 text-[#ffeccd]' : 'text-[#ffeccd]/95 hover:text-[#ffeccd]'
+            }`}
           >
-            {getPageLabel()}
-          </span>
+            <span data-testid="page-indicator">{getPageLabel()}</span>
+            <ChevronUp
+              className={`w-3.5 h-3.5 text-amber-300/80 transition-transform duration-200 ${
+                jumpOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </MagneticButton>
 
-          <button
-            type="button"
+          {/* Next */}
+          <MagneticButton
             onClick={goNext}
-            disabled={status !== 'ready' || currentPage >= numPages - 1}
+            onMouseEnter={moveGlidePill}
+            disabled={status !== 'ready'}
             title="Next Page (Right Arrow)"
-            className="p-1.5 sm:p-2 rounded-xl text-zinc-200 hover:bg-zinc-800 hover:text-white disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+            className="relative z-10 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-xl text-purple-100 hover:text-[#ffeccd] disabled:opacity-35 cursor-pointer"
           >
             <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
-          </button>
+          </MagneticButton>
 
-          <div className="w-px h-5 bg-zinc-700/70 mx-0.5 sm:mx-1" />
+          <div className="hidden sm:block w-px h-5 bg-amber-200/15 mx-0.5" />
 
-          {/* Zoom Controls */}
-          <button
-            type="button"
+          {/* Zoom Out / % / Zoom In / Reset (hidden on narrow mobile where pinch-zoom is native) */}
+          <MagneticButton
             onClick={zoomOut}
+            onMouseEnter={moveGlidePill}
             disabled={zoom <= 1}
             title="Zoom Out (-)"
-            className="p-1.5 sm:p-2 rounded-xl text-zinc-200 hover:bg-zinc-800 hover:text-white disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+            className="hidden sm:flex relative z-10 min-w-[38px] min-h-[40px] items-center justify-center rounded-xl text-purple-100 hover:text-[#ffeccd] disabled:opacity-30 cursor-pointer"
           >
             <ZoomOut className="w-4 h-4" />
-          </button>
+          </MagneticButton>
 
-          <span className="hidden md:inline-block w-11 text-center text-xs font-mono text-zinc-300 tabular-nums">
+          <span className="hidden md:inline-block w-11 text-center text-xs font-mono text-amber-100/85 tabular-nums">
             {Math.round(zoom * 100)}%
           </span>
 
-          <button
-            type="button"
+          <MagneticButton
             onClick={zoomIn}
+            onMouseEnter={moveGlidePill}
             disabled={zoom >= 2.5}
             title="Zoom In (+)"
-            className="p-1.5 sm:p-2 rounded-xl text-zinc-200 hover:bg-zinc-800 hover:text-white disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+            className="hidden sm:flex relative z-10 min-w-[38px] min-h-[40px] items-center justify-center rounded-xl text-purple-100 hover:text-[#ffeccd] disabled:opacity-30 cursor-pointer"
           >
             <ZoomIn className="w-4 h-4" />
-          </button>
+          </MagneticButton>
 
-          <button
-            type="button"
+          <MagneticButton
             onClick={resetZoom}
+            onMouseEnter={moveGlidePill}
             disabled={zoom === 1}
             title="Reset Zoom (0)"
-            className="hidden sm:inline-flex p-2 rounded-xl text-zinc-200 hover:bg-zinc-800 hover:text-white disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+            className="hidden sm:flex relative z-10 min-w-[38px] min-h-[40px] items-center justify-center rounded-xl text-purple-100 hover:text-[#ffeccd] disabled:opacity-30 cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
-          </button>
+          </MagneticButton>
 
-          <div className="w-px h-5 bg-zinc-700/70 mx-0.5 sm:mx-1" />
+          <div className="w-px h-5 bg-amber-200/15 mx-0.5" />
 
-          {/* Sound Toggle */}
-          <button
-            type="button"
-            onClick={() => setSoundEnabled((s) => !s)}
-            title={soundEnabled ? 'Mute page-flip sound' : 'Unmute page-flip sound'}
-            className={`p-1.5 sm:p-2 rounded-xl transition cursor-pointer ${
-              soundEnabled
-                ? 'text-zinc-200 hover:bg-zinc-800 hover:text-white'
-                : 'text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300'
+          {/* Stage-to-Focus Toggle (Cross-Fade Icon with Blur) */}
+          <MagneticButton
+            onClick={() => setFocusMode((f) => !f)}
+            onMouseEnter={moveGlidePill}
+            title={focusMode ? 'Exit Focus Mode' : 'Stage-to-Focus Mode'}
+            className={`hidden sm:flex relative z-10 min-w-[38px] min-h-[40px] items-center justify-center rounded-xl cursor-pointer ${
+              focusMode ? 'text-amber-300' : 'text-purple-100 hover:text-[#ffeccd]'
             }`}
           >
-            {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-          </button>
+            <BlurCrossfadeIcon
+              active={focusMode}
+              activeIcon={<EyeOff className="w-4 h-4" />}
+              inactiveIcon={<Eye className="w-4 h-4" />}
+            />
+          </MagneticButton>
 
-          {/* Fullscreen Toggle */}
-          <button
-            type="button"
+          {/* Sound Toggle (Cross-Fade Icon with Blur) */}
+          <MagneticButton
+            onClick={() => setSoundEnabled((s) => !s)}
+            onMouseEnter={moveGlidePill}
+            title={soundEnabled ? 'Mute page-flip sound' : 'Unmute page-flip sound'}
+            className={`relative z-10 min-w-[34px] min-h-[36px] sm:min-w-[38px] sm:min-h-[40px] flex items-center justify-center rounded-xl cursor-pointer ${
+              soundEnabled ? 'text-purple-100 hover:text-[#ffeccd]' : 'text-purple-300/45'
+            }`}
+          >
+            <BlurCrossfadeIcon
+              active={soundEnabled}
+              activeIcon={<Volume2 className="w-4 h-4" />}
+              inactiveIcon={<VolumeX className="w-4 h-4" />}
+            />
+          </MagneticButton>
+
+          {/* Fullscreen Toggle (Cross-Fade Icon with Blur) */}
+          <MagneticButton
             onClick={toggleFullscreen}
+            onMouseEnter={moveGlidePill}
             title={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
-            className="p-1.5 sm:p-2 rounded-xl text-zinc-200 hover:bg-zinc-800 hover:text-white transition cursor-pointer"
+            className="relative z-10 min-w-[34px] min-h-[36px] sm:min-w-[38px] sm:min-h-[40px] flex items-center justify-center rounded-xl text-purple-100 hover:text-[#ffeccd] cursor-pointer"
           >
-            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-          </button>
+            <BlurCrossfadeIcon
+              active={isFullscreen}
+              activeIcon={<Minimize2 className="w-4 h-4" />}
+              inactiveIcon={<Maximize2 className="w-4 h-4" />}
+            />
+          </MagneticButton>
 
-          <div className="w-px h-5 bg-zinc-700/70 mx-0.5 sm:mx-1" />
+          <div className="w-px h-5 bg-amber-200/15 mx-0.5" />
 
-          {/* Prominent Download PDF Button */}
-          <a
-            href={PDF_URL}
-            download={DOWNLOAD_FILENAME}
-            title="Download original PDF"
-            className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-amber-400 hover:bg-amber-300 active:bg-amber-500 text-zinc-950 font-semibold text-xs sm:text-sm shadow-sm transition cursor-pointer whitespace-nowrap"
+          {/* Button-to-Progress Download PDF CTA */}
+          <MagneticButton
+            onClick={handleDownloadPdf}
+            onMouseEnter={moveGlidePill}
+            title="Download Valoria '26 Souvenir PDF"
+            strength={0.22}
+            className="relative z-10 overflow-hidden min-h-[36px] sm:min-h-[40px] inline-flex items-center gap-1.5 px-2.5 sm:px-4 rounded-xl bg-gradient-to-r from-[#d4af37] via-[#f5d57a] to-[#ffeccd] hover:brightness-105 text-[#140424] font-semibold text-xs sm:text-sm shadow-[0_4px_20px_rgba(212,175,55,0.38)] cursor-pointer whitespace-nowrap"
           >
-            <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            <span className="hidden sm:inline">Download PDF</span>
-            <span className="sm:hidden">PDF</span>
-          </a>
+            {/* Inline Progress Fill Bar during Download */}
+            {dlState === 'downloading' && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 bg-[#140424]/20 transition-all duration-150"
+                style={{ width: `${dlProgress}%` }}
+              />
+            )}
+            <BlurCrossfadeIcon
+              active={dlState === 'done'}
+              activeIcon={<Check className="w-4 h-4 stroke-[2.5]" />}
+              inactiveIcon={<Download className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
+              className="w-4 h-4 relative z-10"
+            />
+            <span className="relative z-10 hidden sm:inline">
+              {dlState === 'downloading'
+                ? `${dlProgress}%`
+                : dlState === 'done'
+                  ? 'Saved'
+                  : 'Download PDF'}
+            </span>
+            <span className="relative z-10 sm:hidden">
+              {dlState === 'downloading' ? `${dlProgress}%` : dlState === 'done' ? '✓' : 'PDF'}
+            </span>
+          </MagneticButton>
         </div>
       </div>
     </div>

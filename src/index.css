@@ -8,20 +8,36 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #09090b;
-    color: #f4f4f5;
+    background-color: #090212;
+    color: #f5eefc;
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   }
 }
 
-/* Realistic drop shadow beneath the open/closed book */
+.font-display {
+  font-family: "Cinzel", Georgia, serif;
+}
+
+/* Valoria Royal Purple Christmas & Liquid Gold Backdrop */
+.valoria-backdrop {
+  background:
+    radial-gradient(ellipse 80% 55% at 50% 0%, rgba(123, 44, 191, 0.34) 0%, transparent 62%),
+    radial-gradient(ellipse 65% 50% at 88% 12%, rgba(212, 175, 55, 0.14) 0%, transparent 55%),
+    radial-gradient(ellipse 70% 60% at 15% 90%, rgba(157, 78, 221, 0.18) 0%, transparent 60%),
+    linear-gradient(180deg, #150526 0%, #0d0319 52%, #07020e 100%);
+}
+
+/* Realistic drop shadow + subtle golden halo beneath the book */
 .book-stage-shadow {
-  filter: drop-shadow(0 28px 50px rgba(0, 0, 0, 0.78))
-    drop-shadow(0 10px 22px rgba(0, 0, 0, 0.55));
+  filter:
+    drop-shadow(0 30px 55px rgba(0, 0, 0, 0.85))
+    drop-shadow(0 10px 24px rgba(18, 4, 34, 0.72))
+    drop-shadow(0 0 42px rgba(212, 175, 55, 0.10));
 }
 
 /* Crisp page surface */
 .flipbook-page {
-  background-color: #18181b;
+  background-color: #160926;
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
@@ -34,7 +50,7 @@
   object-fit: contain;
 }
 
-/* Authentic vertical inner-shadow gradient along the center spine gutter of facing pages */
+/* Authentic vertical inner-shadow gradient along the center spine gutter */
 .spine-gutter-right::after {
   content: "";
   position: absolute;
@@ -42,10 +58,10 @@
   pointer-events: none;
   background: linear-gradient(
     to right,
-    rgba(0, 0, 0, 0.34) 0%,
-    rgba(0, 0, 0, 0.14) 3.5%,
-    rgba(0, 0, 0, 0.04) 8%,
-    rgba(0, 0, 0, 0) 16%
+    rgba(10, 2, 20, 0.40) 0%,
+    rgba(10, 2, 20, 0.16) 3.5%,
+    rgba(10, 2, 20, 0.04) 8%,
+    rgba(10, 2, 20, 0) 16%
   );
 }
 
@@ -56,14 +72,14 @@
   pointer-events: none;
   background: linear-gradient(
     to left,
-    rgba(0, 0, 0, 0.34) 0%,
-    rgba(0, 0, 0, 0.14) 3.5%,
-    rgba(0, 0, 0, 0.04) 8%,
-    rgba(0, 0, 0, 0) 16%
+    rgba(10, 2, 20, 0.40) 0%,
+    rgba(10, 2, 20, 0.16) 3.5%,
+    rgba(10, 2, 20, 0.04) 8%,
+    rgba(10, 2, 20, 0) 16%
   );
 }
 
-/* Subtle paper sheen for hard covers */
+/* Subtle luxury sheen for hard covers */
 .hard-cover-sheen::before {
   content: "";
   position: absolute;
@@ -72,13 +88,145 @@
   z-index: 2;
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.07) 0%,
-    rgba(255, 255, 255, 0) 35%,
-    rgba(0, 0, 0, 0.12) 100%
+    rgba(255, 236, 205, 0.09) 0%,
+    rgba(255, 236, 205, 0) 38%,
+    rgba(10, 2, 20, 0.16) 100%
   );
 }
 
-/* Ensure StPageFlip container never clips curl shadows */
+/* Reveal with Mask (clip-path curtain wipe on hand-off) */
+@keyframes maskRevealBook {
+  0% {
+    clip-path: inset(0 48% 0 48% round 16px);
+    opacity: 0.25;
+  }
+  100% {
+    clip-path: inset(0 0% 0 0% round 0px);
+    opacity: 1;
+  }
+}
+
+.animate-mask-reveal {
+  animation: maskRevealBook 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Skeleton Hand-Off Gold Shimmer */
+@keyframes goldShimmer {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+.skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 25%,
+    rgba(255, 236, 205, 0.10) 46%,
+    rgba(212, 175, 55, 0.18) 50%,
+    rgba(255, 236, 205, 0.08) 54%,
+    transparent 75%
+  );
+  animation: goldShimmer 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Rubber-band elastic bounce when hitting Front/Back Cover edge */
+@keyframes rubberBandLeft {
+  0% { transform: translateX(0); }
+  28% { transform: translateX(22px) scaleX(0.985); }
+  58% { transform: translateX(-8px) scaleX(1.005); }
+  80% { transform: translateX(3px); }
+  100% { transform: translateX(0); }
+}
+
+@keyframes rubberBandRight {
+  0% { transform: translateX(0); }
+  28% { transform: translateX(-22px) scaleX(0.985); }
+  58% { transform: translateX(8px) scaleX(1.005); }
+  80% { transform: translateX(-3px); }
+  100% { transform: translateX(0); }
+}
+
+.animate-rubber-left {
+  animation: rubberBandLeft 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-rubber-right {
+  animation: rubberBandRight 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Pulse-to-Confirm champagne gold ring */
+@keyframes confirmPulseRing {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.animate-confirm-pulse {
+  animation: confirmPulseRing 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Origin-aware menu reveal */
+@keyframes originMenuPop {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.92);
+    filter: blur(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+.animate-origin-menu {
+  transform-origin: bottom center;
+  animation: originMenuPop 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Custom gold range slider for quick-jump scrubber */
+input[type="range"].gold-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: rgba(255, 236, 205, 0.14);
+  height: 5px;
+  border-radius: 9999px;
+}
+
+input[type="range"].gold-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #ffeccd 0%, #d4af37 100%);
+  box-shadow: 0 0 12px rgba(212, 175, 55, 0.75);
+  cursor: pointer;
+  border: 1.5px solid #fff8e7;
+}
+
 .stf__parent {
   margin: 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-mask-reveal,
+  .animate-rubber-left,
+  .animate-rubber-right,
+  .animate-confirm-pulse,
+  .animate-origin-menu,
+  .skeleton-shimmer::after {
+    animation: none !important;
+  }
 }
