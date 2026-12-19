@@ -802,7 +802,7 @@ export default function FlipbookViewer() {
       </main>
 
       {/* Floating Bottom Toolbar with Safe-Area Inset + Tap Pill Glide + Expandable Quick Jump */}
-      <div className="fixed bottom-[max(0.85rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 max-w-[96vw] flex flex-col items-center">
+      <div className="fixed bottom-[max(0.45rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 max-w-[96vw] flex flex-col items-center">
         {/* Origin-Aware Menu (Expands directly from the Page Indicator pill!) */}
         {jumpOpen && status === 'ready' && (
           <div className="animate-origin-menu mb-2.5 w-[min(420px,92vw)] rounded-2xl bg-[#19082c]/92 border border-amber-300/30 p-4 shadow-[0_20px_50px_rgba(0,0,0,0.8)] backdrop-blur-2xl">
@@ -1041,6 +1041,19 @@ export default function FlipbookViewer() {
             </span>
           </MagneticButton>
         </div>
+
+        {/* Minimal MARCO Studio Signature */}
+        <a
+          href="https://marco.is-cool.dev"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`mt-1.5 inline-flex items-center gap-1.5 text-[9px] sm:text-[10px] tracking-[0.22em] uppercase text-purple-200/45 hover:text-amber-200/90 transition-all duration-300 select-none ${
+            isStageFocused ? 'opacity-15 hover:opacity-80' : 'opacity-80 hover:opacity-100'
+          }`}
+        >
+          <span>Developed by</span>
+          <span className="font-semibold tracking-[0.28em] text-amber-200/80">MARCO</span>
+        </a>
       </div>
     </div>
   );
