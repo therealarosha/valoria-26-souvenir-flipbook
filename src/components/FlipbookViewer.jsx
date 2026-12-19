@@ -28,6 +28,7 @@ import { MagneticButton, BlurCrossfadeIcon } from './MagneticButton';
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
 const PDF_URL = `${import.meta.env.BASE_URL}book.pdf`;
+const LOGO_URL = `${import.meta.env.BASE_URL}allegro-logo.png`;
 const DOWNLOAD_FILENAME = 'Valoria-26-Digital-Souvenir.pdf';
 const PORTRAIT_BREAKPOINT = 820;
 
@@ -67,6 +68,7 @@ export default function FlipbookViewer() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
+  const [viewportTick, setViewportTick] = useState(0);
 
   // Micro-interaction states
   const [rubberDir, setRubberDir] = useState(null); // 'left' | 'right' | null
@@ -80,6 +82,13 @@ export default function FlipbookViewer() {
 
   const lastPointerRef = useRef({ x: 0, y: 0, t: 0 });
   const tiltDecayRef = useRef(null);
+  const lastTapRef = useRef(0);
+  const touchStartRef = useRef(null);
+  const currentPageRef = useRef(0);
+
+  useEffect(() => {
+    currentPageRef.current = currentPage;
+  }, [currentPage]);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -90,9 +99,10 @@ export default function FlipbookViewer() {
   // Compute responsive single-page dimensions preserving exact PDF aspect ratio
   const computePageSize = useCallback((ratio, portrait) => {
     const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const horizMargin = portrait ? 28 : 136;
-    const vertMargin = portrait ? 148 : 156;
+    const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    // On phones, fill ~94% of width cleanly with generous breathing room for top header & bottom pill
+    const horizMargin = portrait ? 20 : 136;
+    const vertMargin = portrait ? 162 : 156;
 
     const maxAvailW = Math.max(240, vw - horizMargin);
     const maxAvailH = Math.max(300, vh - vertMargin);
@@ -107,12 +117,12 @@ export default function FlipbookViewer() {
     }
 
     return {
-      width: Math.max(200, Math.floor(pageW)),
-      height: Math.max(260, Math.floor(pageH)),
+      width: Math.max(220, Math.floor(pageW)),
+      height: Math.max(280, Math.floor(pageH)),
     };
   }, []);
 
-  // Render a single PDF page onto its high-DPI HTML5 canvas
+  // Render a single PDF page onto its high-DPI HTML5 canvas (RAM-safe cap on phones!)
   const renderPage = useCallback(async (pageNum, targetDisplayWidth) => {
     const pdf = pdfDocRef.current;
     if (!pdf || pageNum < 1 || pageNum > pdf.numPages) return;
@@ -125,8 +135,11 @@ export default function FlipbookViewer() {
     try {
       const page = await pdf.getPage(pageNum);
       const baseViewport = page.getViewport({ scale: 1 });
-      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-      const desiredPixelWidth = Math.min(2000, Math.max(960, targetDisplayWidth * dpr * 1.4));
+      const mobile = window.innerWidth < PORTRAIT_BREAKPOINT;
+      const dpr = Math.min(window.devicePixelRatio || 1, mobile ? 2 : 2.5);
+      // Phones: cap at 1150px wide (~3x retina on 390px phone, 3x lower RAM for iOS Safari stability!)
+      const maxCap = mobile ? 1150 : 2000;
+      const desiredPixelWidth = Math.min(maxCap, Math.max(mobile ? 760 : 960, targetDisplayWidth * dpr * 1.35));
       const scale = desiredPixelWidth / baseViewport.width;
       const viewport = page.getViewport({ scale });
 
@@ -176,33 +189,35 @@ export default function FlipbookViewer() {
 
     async function initBook() {
       try {
-        setStatus('loading');
-        setLoadProgress(6);
-        setLoadLabel('Streaming Valoria ’26 Souvenir...');
+        let pdf = pdfDocRef.current;
+        if (!pdf) {
+          setStatus('loading');
+          setLoadProgress(6);
+          setLoadLabel('Streaming Valoria ’26 Souvenir...');
 
-        const loadingTask = pdfjsLib.getDocument({
-          url: PDF_URL,
-          cMapPacked: true,
-          disableStream: false,
-          disableAutoFetch: true,
-          rangeChunkSize: 65536 * 4,
-        });
+          const loadingTask = pdfjsLib.getDocument({
+            url: PDF_URL,
+            cMapPacked: true,
+            disableStream: false,
+            disableAutoFetch: true,
+            rangeChunkSize: 65536 * 4,
+          });
 
-        loadingTask.onProgress = ({ loaded, total }) => {
+          loadingTask.onProgress = ({ loaded, total }) => {
+            if (cancelled) return;
+            if (total && total > 0) {
+              const pct = Math.min(72, Math.round((loaded / total) * 72));
+              setLoadProgress(pct);
+              const mbLoaded = (loaded / (1024 * 1024)).toFixed(1);
+              const mbTotal = (total / (1024 * 1024)).toFixed(1);
+              setLoadLabel(`Loading souvenir (${mbLoaded} / ${mbTotal} MB)...`);
+            }
+          };
+
+          pdf = await loadingTask.promise;
           if (cancelled) return;
-          if (total && total > 0) {
-            const pct = Math.min(72, Math.round((loaded / total) * 72));
-            setLoadProgress(pct);
-            const mbLoaded = (loaded / (1024 * 1024)).toFixed(1);
-            const mbTotal = (total / (1024 * 1024)).toFixed(1);
-            setLoadLabel(`Loading souvenir (${mbLoaded} / ${mbTotal} MB)...`);
-          }
-        };
-
-        const pdf = await loadingTask.promise;
-        if (cancelled) return;
-
-        pdfDocRef.current = pdf;
+          pdfDocRef.current = pdf;
+        }
         const total = pdf.numPages;
         setNumPages(total);
         setLoadProgress(78);
@@ -228,6 +243,9 @@ export default function FlipbookViewer() {
           pageFlipRef.current = null;
         }
         container.innerHTML = '';
+        const flipHost = document.createElement('div');
+        flipHost.className = 'w-full h-full flex items-center justify-center';
+        container.appendChild(flipHost);
         canvasMapRef.current.clear();
         renderedPagesRef.current.clear();
         renderingPagesRef.current.clear();
@@ -265,10 +283,10 @@ export default function FlipbookViewer() {
         }
         if (cancelled) return;
 
-        const flip = new PageFlip(container, {
+        const flip = new PageFlip(flipHost, {
           width,
           height,
-          size: 'stretch',
+          size: portrait ? 'fixed' : 'stretch',
           minWidth: 220,
           maxWidth: 1200,
           minHeight: 280,
@@ -278,16 +296,21 @@ export default function FlipbookViewer() {
           showCover: true,
           showPageCorners: true,
           useMouseEvents: true,
-          flippingTime: 800,
+          flippingTime: portrait ? 650 : 800,
           usePortrait: true,
           startZIndex: 0,
-          autoSize: true,
+          autoSize: !portrait,
           mobileScrollSupport: false,
           clickEventForward: true,
-          swipeDistance: 30,
+          swipeDistance: 28,
         });
 
         flip.loadFromHTML(pageEls);
+        const startIdx = Math.min(total - 1, currentPageRef.current || 0);
+        if (startIdx > 0) {
+          flip.turnToPage(startIdx);
+          renderAroundPage(startIdx, total, width);
+        }
 
         flip.on('flip', (e) => {
           const idx = e.data;
@@ -303,7 +326,7 @@ export default function FlipbookViewer() {
         });
 
         pageFlipRef.current = flip;
-        setCurrentPage(0);
+        setCurrentPage(startIdx);
         setStatus('ready');
 
         // Background-cache nearby pages gently
@@ -339,28 +362,30 @@ export default function FlipbookViewer() {
         pageFlipRef.current = null;
       }
     };
-  }, [computePageSize, renderPage, renderAroundPage]);
+  }, [computePageSize, renderPage, renderAroundPage, isPortrait]);
 
-  // Responsive resize
+  // Responsive resize: cleanly rebuild StPageFlip when crossing portrait/landscape breakpoint
   useEffect(() => {
     let resizeTimer = null;
     const onResize = () => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        setIsPortrait(window.innerWidth < PORTRAIT_BREAKPOINT);
-        if (pageFlipRef.current) {
+        const nextPortrait = window.innerWidth < PORTRAIT_BREAKPOINT;
+        setIsPortrait(nextPortrait);
+        setViewportTick((v) => v + 1);
+        if (pageFlipRef.current && nextPortrait === isPortrait) {
           try {
             pageFlipRef.current.update();
           } catch {}
         }
-      }, 150);
+      }, 180);
     };
     window.addEventListener('resize', onResize);
     return () => {
       clearTimeout(resizeTimer);
       window.removeEventListener('resize', onResize);
     };
-  }, []);
+  }, [isPortrait]);
 
   // Elastic rubber-band trigger when user pushes past Front or Back Cover
   const triggerRubberBand = useCallback((dir) => {
@@ -423,10 +448,10 @@ export default function FlipbookViewer() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Velocity Tilt on book stage (subtle ±2.2 deg damped tilt based on pointer velocity)
+  // Velocity Tilt on book stage (desktop mouse only; disabled on touch devices & while zoomed)
   const handleStagePointerMove = useCallback(
     (e) => {
-      if (zoom > 1 || isPortrait || status !== 'ready') return;
+      if (e.pointerType === 'touch' || zoom > 1 || isPortrait || status !== 'ready') return;
       const now = performance.now();
       const prev = lastPointerRef.current;
       const dt = Math.max(8, now - prev.t);
@@ -442,6 +467,51 @@ export default function FlipbookViewer() {
       lastPointerRef.current = { x: e.clientX, y: e.clientY, t: now };
     },
     [zoom, isPortrait, status]
+  );
+
+  // Phone-friendly Double-Tap Zoom (1x <-> 1.75x) & Horizontal Swipe Turn
+  const handleBookTouchStart = useCallback((e) => {
+    if (e.touches.length === 1) {
+      touchStartRef.current = {
+        x: e.touches[0].clientX,
+        y: e.touches[0].clientY,
+        t: Date.now(),
+      };
+    } else {
+      touchStartRef.current = null;
+    }
+  }, []);
+
+  const handleBookTouchEnd = useCallback(
+    (e) => {
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      if (!start || e.changedTouches.length !== 1) return;
+      const endX = e.changedTouches[0].clientX;
+      const endY = e.changedTouches[0].clientY;
+      const dx = endX - start.x;
+      const dy = endY - start.y;
+      const dt = Date.now() - start.t;
+
+      // Double-tap detection (small movement, < 300ms between taps)
+      if (Math.abs(dx) < 14 && Math.abs(dy) < 14 && dt < 260) {
+        const now = Date.now();
+        if (now - lastTapRef.current < 320) {
+          setZoom((z) => (z > 1 ? 1 : 1.75));
+          lastTapRef.current = 0;
+        } else {
+          lastTapRef.current = now;
+        }
+        return;
+      }
+
+      // Fast horizontal swipe when not zoomed (triggers rubber-band at edges too!)
+      if (zoom === 1 && Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < 500) {
+        if (dx < 0) goNext();
+        else goPrev();
+      }
+    },
+    [zoom, goNext, goPrev]
   );
 
   // Tap Pill Glide: smoothly slides highlight pill behind hovered toolbar control
@@ -561,6 +631,8 @@ export default function FlipbookViewer() {
     return `Page ${p1}–${rightPage} / ${numPages}`;
   };
 
+  // Recompute dimensions cleanly when viewport or portrait changes
+  void viewportTick;
   const { width: stagePageW, height: stagePageH } = computePageSize(pageRatio, isPortrait);
   const stageW = isPortrait ? stagePageW : stagePageW * 2;
   const stageH = stagePageH;
@@ -569,27 +641,31 @@ export default function FlipbookViewer() {
     <div
       ref={viewerRef}
       onPointerMove={handleStagePointerMove}
-      className="valoria-backdrop relative w-screen h-screen flex flex-col items-center justify-between overflow-hidden text-[#f5eefc] select-none"
+      className="valoria-backdrop relative w-screen h-[100dvh] flex flex-col items-center justify-between overflow-hidden text-[#f5eefc] select-none"
     >
       {/* Magnetic Cursor-Repulsive Cosmic Stardust Background */}
       <CosmicRepulsionCanvas dimmed={isStageFocused} />
 
-      {/* Top Royal-Purple & Liquid-Gold Header (Recedes smoothly in Stage-to-Focus mode) */}
+      {/* Top Royal-Purple & Liquid-Gold Header with Official Allegro Academy Logo */}
       <header
-        className={`w-full px-5 py-3 flex items-center justify-between z-20 transition-all duration-400 ${
+        className={`w-full px-3.5 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between z-20 transition-all duration-400 ${
           isStageFocused ? 'opacity-15 blur-[1px] pointer-events-none' : 'opacity-100'
         }`}
       >
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-300/25 via-purple-600/20 to-amber-500/15 border border-amber-300/35 flex items-center justify-center text-[#ffeccd] shadow-[0_0_20px_rgba(212,175,55,0.2)]">
-            <BookOpen className="w-4 h-4" />
+        <div className="flex items-center gap-2.5 sm:gap-3">
+          <div className="h-10 sm:h-11 px-2 sm:px-2.5 py-1 rounded-xl bg-white/95 border border-amber-300/60 flex items-center justify-center shadow-[0_4px_20px_rgba(212,175,55,0.28)] shrink-0">
+            <img
+              src={LOGO_URL}
+              alt="Allegro Academy of Music"
+              className="h-full w-auto object-contain"
+            />
           </div>
-          <div>
-            <h1 className="font-display text-sm sm:text-base font-semibold tracking-[0.14em] text-[#ffeccd] leading-tight">
+          <div className="min-w-0">
+            <h1 className="font-display text-xs sm:text-base font-semibold tracking-[0.14em] text-[#ffeccd] leading-tight truncate">
               VALORIA ’26
             </h1>
-            <p className="text-[11px] text-purple-200/70 leading-tight">
-              Allegro Academy of Music • Digital Souvenir
+            <p className="text-[10px] sm:text-[11px] text-purple-200/75 leading-tight truncate">
+              Digital Souvenir
             </p>
           </div>
         </div>
@@ -598,10 +674,21 @@ export default function FlipbookViewer() {
           <Sparkles className="w-3 h-3 text-amber-300" />
           <span>Drag corners or use ← → keys</span>
         </div>
+
+        {isPortrait && status === 'ready' && (
+          <div className="sm:hidden flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1a092e]/75 border border-amber-300/20 text-[10px] text-amber-100/80">
+            <Sparkles className="w-2.5 h-2.5 text-amber-300" />
+            <span>Swipe or double-tap</span>
+          </div>
+        )}
       </header>
 
       {/* Main Centered Book Stage */}
-      <main className="relative flex-1 w-full flex items-center justify-center overflow-auto px-4 pb-20 z-10">
+      <main
+        onTouchStart={handleBookTouchStart}
+        onTouchEnd={handleBookTouchEnd}
+        className="relative flex-1 w-full flex items-center justify-center overflow-auto px-2 sm:px-4 pb-20 sm:pb-20 z-10"
+      >
         {/* Fitts's Law: Generous Left/Right Edge Turn Targets on Desktop */}
         {status === 'ready' && !isPortrait && (
           <>
@@ -646,8 +733,12 @@ export default function FlipbookViewer() {
               {!isPortrait && (
                 <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-gradient-to-b from-transparent via-amber-300/25 to-transparent" />
               )}
-              <div className="w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center text-[#ffeccd]">
-                <BookOpen className="w-6 h-6 animate-pulse" />
+              <div className="h-16 sm:h-20 px-4 py-2 rounded-2xl bg-white/95 border border-amber-300/60 flex items-center justify-center shadow-[0_8px_28px_rgba(212,175,55,0.3)] z-10">
+                <img
+                  src={LOGO_URL}
+                  alt="Allegro Academy of Music"
+                  className="h-full w-auto object-contain"
+                />
               </div>
               <div className="text-center z-10">
                 <h2 className="font-display text-base sm:text-lg font-semibold tracking-[0.14em] text-[#ffeccd]">
@@ -710,8 +801,8 @@ export default function FlipbookViewer() {
         </div>
       </main>
 
-      {/* Floating Bottom Toolbar with Tap Pill Glide + Expandable Origin-Aware Quick Jump Menu */}
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[96vw] flex flex-col items-center">
+      {/* Floating Bottom Toolbar with Safe-Area Inset + Tap Pill Glide + Expandable Quick Jump */}
+      <div className="fixed bottom-[max(0.85rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 max-w-[96vw] flex flex-col items-center">
         {/* Origin-Aware Menu (Expands directly from the Page Indicator pill!) */}
         {jumpOpen && status === 'ready' && (
           <div className="animate-origin-menu mb-2.5 w-[min(420px,92vw)] rounded-2xl bg-[#19082c]/92 border border-amber-300/30 p-4 shadow-[0_20px_50px_rgba(0,0,0,0.8)] backdrop-blur-2xl">
